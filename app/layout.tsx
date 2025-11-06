@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+// @ts-ignore - TypeScript can't find type declarations for side-effect CSS import
 import "./globals.css";
 
 const geistSans = Geist({
