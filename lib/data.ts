@@ -75,15 +75,45 @@ export async function buscarIngresosDB(MPCedu: string) {
 }
 
 /* Buscar folio por datos específicos (SQL Server) */
-export async function buscarFolioDB(HISCKEY: string, HISTipDoc: string, HISCCIE: number, HISCSEC: number) {
+export async function buscarFolioDB(
+  HISCKEY: string,
+  HISTipDocOrUndefined: string | null = null,
+  HISCCIE: number = 0,
+  HISCSEC?: number
+) {
   const pool = await getSQLPool();
   try {
-    const resultado = await pool.request()
-      .input("HISCKEY", sql.VarChar, HISCKEY)
-      .input("HISTipDoc", sql.VarChar, HISTipDoc)
-      .input("HISCCIE", sql.Int, HISCCIE)
-      .input("HISCSEC", sql.Int, HISCSEC)
-      .query("SELECT HISCCIE, HISCSEC FROM HCCOM1 WHERE HISCKEY=@HISCKEY AND HISTipDoc=@HISTipDoc AND HISCCIE=@HISCCIE AND HISCSEC=@HISCSEC");
+    // Construir WHERE dinámico: siempre por HISCKEY y (si llega) HISCSEC; HISTipDoc es opcional
+    const inputs = pool.request();
+    inputs.input("HISCKEY", sql.VarChar, HISCKEY);
+    inputs.input("HISCCIE", sql.Int, HISCCIE);
+    let whereClauses = ["HCCOM1.HISCKEY = @HISCKEY", "HCCOM1.HISCCIE = @HISCCIE"];
+
+    if (typeof HISCSEC !== "undefined") {
+      inputs.input("HISCSEC", sql.Int, HISCSEC);
+      whereClauses.push("HCCOM1.HISCSEC = @HISCSEC");
+    }
+
+    if (HISTipDocOrUndefined) {
+      inputs.input("HISTipDoc", sql.VarChar, HISTipDocOrUndefined);
+      whereClauses.push("HCCOM1.HISTipDoc = @HISTipDoc");
+    }
+
+    const sqlQuery = `
+      SELECT
+        HCCOM1.HISCKEY,
+        HCCOM1.HISTipDoc,
+        HCCOM1.HISCCIE,
+        HCCOM1.HISCSEC,
+        HCCOM1.HISCFCON,
+        -- otros campos que necesites
+        CAPBAS.MPNOMC
+      FROM HCCOM1
+      LEFT JOIN CAPBAS ON CAPBAS.MPCedu = HCCOM1.HISCKEY AND CAPBAS.MPTDoc = HCCOM1.HISTipDoc
+      WHERE ${whereClauses.join(" AND ")}
+    `;
+
+    const resultado = await inputs.query(sqlQuery);
     return resultado.recordset ?? [];
   } catch (error) {
     console.error("❌ Error al buscar folio:", error);
@@ -109,6 +139,44 @@ export async function cerrarFolioDB(HISCKEY: string, HISTipDoc: string, HISCSEC:
     return { success: true };
   } catch (error) {
     console.error("❌ Error al cerrar folio:", error);
+    throw error;
+  }
+}
+
+/* Buscar nombre de paciente por folio (SQL Server) */
+export async function buscarNombrePacientePorFolio(HISCKEY: string, HISTipDoc: string, HISCSEC: number) {
+  const pool = await getSQLPool();
+  try {
+    const resultado = await pool.request()
+      .input("HISCKEY", sql.VarChar, HISCKEY)
+      .input("HISTipDoc", sql.VarChar, HISTipDoc)
+      .input("HISCSEC", sql.Int, HISCSEC)
+      .query(`
+        SELECT 
+          CAPBAS.MPNOMC AS NOMBRE_COMPLETO,
+          CAPBAS.MPCEDU  AS DOCUMENTO,
+          HCCOM1.HISTipDoc AS TIPO_DOCUMENTO,
+          HCCOM1.HISCFCON AS FECHA
+        FROM HCCOM1 
+        INNER JOIN CAPBAS 
+          ON CAPBAS.MPCedu = HCCOM1.HISCKEY
+         AND CAPBAS.MPTDoc = HCCOM1.HISTipDoc
+        WHERE HCCOM1.HISCKEY = @HISCKEY
+          AND HCCOM1.HISTipDoc = @HISTipDoc
+          AND HCCOM1.HISCSEC = @HISCSEC
+      `);
+
+    const row = (resultado.recordset ?? [])[0];
+    if (!row) return null;
+
+    return {
+      nombre: row.NOMBRE_COMPLETO ?? null,
+      documento: row.DOCUMENTO ?? null,
+      fecha: row.FECHA ?? null,
+      tipodoc: row.TIPO_DOCUMENTO ?? null,
+    };
+  } catch (error) {
+    console.error("Error buscarNombrePacientePorFolio:", error);
     throw error;
   }
 }
