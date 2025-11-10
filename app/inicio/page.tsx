@@ -86,7 +86,7 @@ export default function InicioPage() {
             </article>
           </Link>
 
-          <Link href="/consultar-estado" style={{ textDecoration: "none" }}>
+          <Link href="/asignar-cama" style={{ textDecoration: "none" }}>
             <article
               style={{
                 background: "#fff",
@@ -96,12 +96,12 @@ export default function InicioPage() {
                 color: "#0f172a",
               }}
             >
-              <h3 style={{ margin: 0, fontSize: 16 }}>Consultar estado</h3>
-              <p style={{ marginTop: 8, color: "#6b7280" }}>Consultar estado de un folio.</p>
+              <h3 style={{ margin: 0, fontSize: 16 }}>Asignar cama</h3>
+              <p style={{ marginTop: 8, color: "#6b7280" }}>Asignar una cama a un paciente.</p>
             </article>
           </Link>
 
-          <Link href="/historial" style={{ textDecoration: "none" }}>
+          <Link href="/sacar-cama" style={{ textDecoration: "none" }}>
             <article
               style={{
                 background: "#fff",
@@ -111,8 +111,8 @@ export default function InicioPage() {
                 color: "#0f172a",
               }}
             >
-              <h3 style={{ margin: 0, fontSize: 16 }}>Historial de movimientos</h3>
-              <p style={{ marginTop: 8, color: "#6b7280" }}>Ver movimientos relacionados al folio.</p>
+              <h3 style={{ margin: 0, fontSize: 16 }}>Liberar cama</h3>
+              <p style={{ marginTop: 8, color: "#6b7280" }}>Liberar una cama ocupada por un paciente.</p>
             </article>
           </Link>
         </div>

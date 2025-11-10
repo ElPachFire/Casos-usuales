@@ -15,6 +15,15 @@ export async function POST(request: Request) {
       );
     }
 
+    // Validar documento: si es numérico, no puede ser negativo
+    const docDigits = String(HISCKEY ?? "").replace(/[.\s,]/g, "");
+    if (/^-?\d+$/.test(docDigits) && Number(docDigits) < 0) {
+      return NextResponse.json(
+        { success: false, message: "El número de documento no puede ser negativo." },
+        { status: 400 }
+      );
+    }
+
     // 🔹 Buscar folio existente
     const folio = await buscarFolioDB(HISCKEY, HISTipDoc, 0, HISCSEC);
 

@@ -180,3 +180,328 @@ export async function buscarNombrePacientePorFolio(HISCKEY: string, HISTipDoc: s
     throw error;
   }
 }
+
+/* Comprueba si una cama (MPNUMC) está disponible en MAEPAB1. */
+// Retorna true si MPDISP === '0' (o no asignada), false si está ocupada ('1').
+export async function isCamaDisponible(MPNUMC: string) {
+  const pool = await getSQLPool();
+  try {
+    const req = pool.request();
+    req.input("MPNUMC", sql.VarChar, String(MPNUMC).trim());
+    const result = await req.query(`
+      SELECT TOP 1 MPDISP
+      FROM MAEPAB1
+      WHERE MPNUMC = @MPNUMC
+    `);
+    const row = (result.recordset ?? [])[0];
+    // si no existe registro, considerar NO disponible por seguridad (o cambiar según regla)
+    if (!row) return false;
+    const disp = (row.MPDISP ?? "").toString().trim();
+    // Ajustar según convenio de tu BD: '1' = ocupado, '0' = disponible
+    return disp === "0";
+  } catch (err) {
+    console.error("isCamaDisponible error:", err);
+    throw err;
+  }
+}
+
+// Modificación: antes de realizar la transacción en asignarCamaPaciente, validar disponibilidad
+export async function asignarCamaPaciente(params: {
+  documento: string;
+  tipoDoc: string;
+  ingreso: number;
+  cama: string;
+  pabellon: string;
+  dx?: string | null;
+  usuario?: string;
+}) {
+  const { documento, tipoDoc, ingreso, cama, pabellon, dx = null, usuario = "SISTEMAS" } = params;
+
+  // Verificación previa
+  const disponible = await isCamaDisponible(cama);
+  if (!disponible) {
+    // lanzar error para que el caller maneje y devuelva mensaje apropiado
+    throw new Error(`Cama ${cama} no disponible`);
+  }
+
+  const pool = await getSQLPool();
+  const tx = pool.transaction();
+  await tx.begin();
+  try {
+    const req = tx.request();
+    req.input("TFCEDU", sql.VarChar, documento);
+    req.input("TFTDOC", sql.VarChar, tipoDoc);
+    req.input("TMCTVING", sql.Int, ingreso);
+    req.input("MPNUMC", sql.VarChar, cama);
+    req.input("MPCODP", sql.VarChar, pabellon);
+    req.input("MPUDX", sql.VarChar, dx);
+    req.input("USUARIO", sql.VarChar, usuario);
+
+    // 1) Actualizar TMPFAC: asignar cama y pabellón, actualizar CLAPRO desde MAEPAB
+    await req.query(`
+      UPDATE TMPFAC
+      SET TFCCODCAM = @MPNUMC,
+          TFCCODPAB = @MPCODP,
+          CLAPRO = (SELECT mpclapro FROM MAEPAB WHERE mpcodp = @MPCODP)
+      WHERE TFCEDU = @TFCEDU
+        AND TFTDOC = @TFTDOC
+        AND TMCTVING = @TMCTVING;
+    `);
+
+    // 2) Actualizar MAEPAB1: marcar disponible y asignar paciente
+    await req.query(`
+      UPDATE MAEPAB1
+      SET MPDISP = '1',
+          MPFCHI = CONVERT(VARCHAR(8), GETDATE(), 112),
+          MPUCED = @TFCEDU,
+          MPUDOC = @TFTDOC,
+          MPCTVIN = @TMCTVING,
+          MPUDX = @MPUDX
+      WHERE MPNUMC = @MPNUMC;
+    `);
+
+    // --- REEMPLAZA LOS INSERTS AGREGADOS POR UNA VERSIÓN QUE CALCULA VALORES ÚNICOS ---
+    // obtener maximos actuales para evitar clave duplicada
+    const maxRes = await req.query(`
+      SELECT 
+        ISNULL(MAX(HISCAMCTV), 0) AS maxCTV,
+        ISNULL(MAX(HISCNSING), 0) AS maxNSING
+      FROM MAEPAB11
+      WHERE MPNUMC = @MPNUMC
+    `);
+    const maxRow = (maxRes.recordset ?? [])[0] ?? { maxCTV: 0, maxNSING: 0 };
+    const nextCTV = Number(maxRow.maxCTV) + 1;
+    const nextNSING = Number(maxRow.maxNSING) + 1;
+
+    // obtener datos del último registro para usar MPCEDU / MPTDOC si es necesario
+    const lastRes = await req.query(`
+      SELECT TOP 1 HISCAMCTV, MPCODP, MPCEDU, MPTDOC
+      FROM MAEPAB11
+      WHERE MPNUMC = @MPNUMC
+      ORDER BY HISCAMCTV DESC
+    `);
+    const lastRow = (lastRes.recordset ?? [])[0] ?? null;
+
+    // Si existe un registro previo, marcarlo como 'O' (salida) antes de insertar el nuevo 'L'
+    if (lastRow && lastRow.HISCAMCTV) {
+      req.input("LAST_CTV", sql.Int, Number(lastRow.HISCAMCTV));
+      await req.query(`
+        UPDATE MAEPAB11
+        SET HISCAMEDO = 'O'
+        WHERE MPNUMC = @MPNUMC AND HISCAMCTV = @LAST_CTV;
+      `);
+    }
+
+    // insertar el nuevo movimiento 'L'
+    req.input("NEXT_CTV", sql.Int, nextCTV);
+    req.input("NEXT_NS", sql.Int, nextNSING);
+    // decidir MPCEDU/MPTDOC a insertar (si no hay lastRow, usar los valores actuales)
+    const insertMPCEDU = lastRow?.MPCEDU ?? documento;
+    const insertMPTDOC = lastRow?.MPTDOC ?? tipoDoc;
+    req.input("INSERT_MPCEDU", sql.VarChar, insertMPCEDU);
+    req.input("INSERT_MPTDOC", sql.VarChar, insertMPTDOC);
+
+    await req.query(`
+      INSERT INTO MAEPAB11 (
+        MPCODP, MPNUMC, HISCAMCTV, HISCAMEDO, HISCAMFEC, HISCAMHOR,
+        MPCEDU, MPTDOC, HISCAMUSU, HISCNSING
+      ) VALUES (
+        @MPCODP, @MPNUMC, @NEXT_CTV, 'L', GETDATE(),
+        REPLACE(CONVERT(VARCHAR(8), GETDATE(), 108), '.', ':'), 
+        @INSERT_MPCEDU, @INSERT_MPTDOC, @USUARIO, @NEXT_NS
+      );
+    `);
+
+    await tx.commit();
+    return { success: true };
+  } catch (err) {
+    await tx.rollback();
+    console.error("asignarCamaPaciente error:", err);
+    throw err;
+  }
+}
+
+/* Sacar paciente de cama (SQL Server) */
+export async function sacarPacienteDeCama(params: {
+  documento?: string | null;
+  tipoDoc?: string | null; // <-- nuevo
+  cama?: string | null;
+  usuario?: string;
+}) {
+  const { documento = null, tipoDoc = null, cama = null, usuario = "SISTEMAS" } = params;
+  const pool = await getSQLPool();
+  const tx = pool.transaction();
+  await tx.begin();
+  try {
+    const req = tx.request();
+    const docNorm = documento ? String(documento).replace(/[.\s,]/g, "").trim() : null;
+    const camaNorm = cama ? String(cama).trim() : null;
+    const tipoNorm = tipoDoc ? String(tipoDoc).trim().toUpperCase() : null;
+
+    // 1) Si no nos dan cama, intentar buscarla en MAEPAB1 por documento (y tipo si se proporcionó)
+    let mpnumc = camaNorm;
+    if (!mpnumc) {
+      req.input("DOC", sql.VarChar, docNorm);
+      if (tipoNorm) req.input("TIPO", sql.VarChar, tipoNorm);
+
+      // si tipoDoc fue pasado, exigir coincidencia MPUDOC = tipoNorm
+      const findQuery = tipoNorm
+        ? `SELECT TOP 1 MPNUMC, MPUDOC, MPUCED FROM MAEPAB1 WHERE MPUCED = @DOC AND MPUDOC = @TIPO`
+        : `SELECT TOP 1 MPNUMC, MPUDOC, MPUCED FROM MAEPAB1 WHERE MPUCED = @DOC`;
+
+      const findRes = await req.query(findQuery);
+      const found = (findRes.recordset ?? [])[0];
+      mpnumc = found?.MPNUMC ?? null;
+
+      if (!mpnumc) {
+        // búsqueda más tolerante / normalizada en MAEPAB1
+        const findQuery = tipoNorm
+          ? `
+            SELECT TOP 1 MPNUMC, MPUDOC, MPUCED, MPCEDU
+            FROM MAEPAB1
+            WHERE (REPLACE(REPLACE(REPLACE(ISNULL(MPUCED,''),'.',''),' ',''),',','') = @DOC
+                   OR REPLACE(REPLACE(REPLACE(ISNULL(MPCEDU,''),'.',''),' ',''),',','') = @DOC)
+              AND MPUDOC = @TIPO
+            ORDER BY MPFCHI DESC;
+          `
+          : `
+            SELECT TOP 1 MPNUMC, MPUDOC, MPUCED, MPCEDU
+            FROM MAEPAB1
+            WHERE REPLACE(REPLACE(REPLACE(ISNULL(MPUCED,''),'.',''),' ',''),',','') = @DOC
+               OR REPLACE(REPLACE(REPLACE(ISNULL(MPCEDU,''),'.',''),' ',''),',','') = @DOC
+            ORDER BY MPFCHI DESC;
+          `;
+
+        const findRes = await req.query(findQuery);
+        const found = (findRes.recordset ?? [])[0];
+        mpnumc = found?.MPNUMC ?? null;
+
+        if (!mpnumc) {
+          // intentar LIKE si no hubo match exacto
+          const likeQuery = `
+            SELECT TOP 1 MPNUMC, MPUDOC, MPUCED, MPCEDU
+            FROM MAEPAB1
+            WHERE REPLACE(REPLACE(REPLACE(ISNULL(MPUCED,''),'.',''),' ',''),',','') LIKE '%' + @DOC + '%'
+               OR REPLACE(REPLACE(REPLACE(ISNULL(MPCEDU,''),'.',''),' ',''),',','') LIKE '%' + @DOC + '%'
+            ORDER BY MPFCHI DESC;
+          `;
+          const likeRes = await req.query(likeQuery);
+          const likeFound = (likeRes.recordset ?? [])[0];
+          mpnumc = likeFound?.MPNUMC ?? null;
+        }
+
+        if (!mpnumc) {
+          if (tipoNorm) {
+            throw new Error(`Tipo de documento no coincide o no se encontró la cama para el documento.`);
+          }
+          throw new Error("No se encontró cama asociada al documento proporcionado.");
+        }
+      }
+    }
+
+    // entradas para queries
+    req.input("MPNUMC", sql.VarChar, mpnumc);
+    req.input("TFCEDU", sql.VarChar, docNorm ?? "");
+    req.input("USUARIO", sql.VarChar, usuario);
+    if (tipoNorm) req.input("TIPODOC", sql.VarChar, tipoNorm);
+
+    // 2) Verificación adicional: si se dio documento y tipo, comprobar que MAEPAB1 coincide
+    if (docNorm && tipoNorm) {
+      const verify = await req.query(`
+        SELECT TOP 1 MPUCED, MPUDOC
+        FROM MAEPAB1
+        WHERE MPNUMC = @MPNUMC
+      `);
+      const row = (verify.recordset ?? [])[0] ?? null;
+      if (row) {
+        const mpudoc = (row.MPUDOC ?? "").toString().trim().toUpperCase();
+        const mpcedu = (row.MPUCED ?? "").toString().replace(/[.\s,]/g, "").trim();
+        if (mpcedu && mpcedu !== docNorm) {
+          throw new Error("Número de documento no coincide con el registro de la cama.");
+        }
+        if (tipoNorm && mpudoc && mpudoc !== tipoNorm) {
+          throw new Error("Tipo de documento no coincide con el registro de la cama.");
+        }
+      }
+    }
+
+    // 3) Actualizar TMPFAC: quitar referencia de cama (si existe folio para el documento y tipo)
+    // si TIPODOC fue enviado, usarlo en WHERE para no afectar otros folios
+    const tmpWhere = tipoNorm ? "WHERE TFCEDU = @TFCEDU AND TFTDOC = @TIPODOC" : "WHERE TFCEDU = @TFCEDU";
+    await req.query(`
+      UPDATE TMPFAC
+      SET TFCCODCAM = ''
+      ${tmpWhere}
+    `);
+
+    // 4) Actualizar MAEPAB1: liberar cama y limpiar campos del paciente
+    await req.query(`
+      UPDATE MAEPAB1
+      SET MPUCED = '',
+          MPUDOC = '',
+          MPCTVIN = 0,
+          MPFCHI = '1753-01-01 00:00:00.000',
+          MPDISP = '0',
+          MPUDX = ''
+      WHERE MPNUMC = @MPNUMC
+    `);
+
+    // 5) MAEPAB11 - marcar último registro como 'O' (si no lo está) y crear nuevo movimiento 'O'
+    const maxRes = await req.query(`
+      SELECT ISNULL(MAX(HISCAMCTV),0) AS maxCTV, ISNULL(MAX(HISCNSING),0) AS maxNS
+      FROM MAEPAB11
+      WHERE MPNUMC = @MPNUMC
+    `);
+    const maxRow = (maxRes.recordset ?? [])[0] ?? { maxCTV: 0, maxNS: 0 };
+    const nextCTV = Number(maxRow.maxCTV) + 1;
+    const nextNS = Number(maxRow.maxNS) + 1;
+
+    const lastRes = await req.query(`
+      SELECT TOP 1 HISCAMCTV, HISCAMEDO, MPCODP, MPCEDU, MPTDOC
+      FROM MAEPAB11
+      WHERE MPNUMC = @MPNUMC
+      ORDER BY HISCAMCTV DESC
+    `);
+    const lastRow = (lastRes.recordset ?? [])[0] ?? null;
+
+    if (lastRow && lastRow.HISCAMCTV && String(lastRow.HISCAMEDO ?? "").trim().toUpperCase() !== "O") {
+      req.input("LAST_CTV", sql.Int, Number(lastRow.HISCAMCTV));
+      await req.query(`
+        UPDATE MAEPAB11
+        SET HISCAMEDO = 'O'
+        WHERE MPNUMC = @MPNUMC AND HISCAMCTV = @LAST_CTV;
+      `);
+    }
+
+    req.input("NEXT_CTV", sql.Int, nextCTV);
+    req.input("NEXT_NS", sql.Int, nextNS);
+
+    // --- COERCIÓN SEGURA DE VALORES ANTES DE BIND ---
+    const insertMPCODP = lastRow && lastRow.MPCODP != null ? String(lastRow.MPCODP) : "";
+    const insertMPCEDU = ""; // cama liberada -> sin paciente
+    const insertMPTDOC = "";
+
+    // usar tamaños explícitos para evitar problemas de tipo
+    req.input("INSERT_MPCODP", sql.VarChar(50), insertMPCODP);
+    req.input("INSERT_MPCEDU", sql.VarChar(50), insertMPCEDU);
+    req.input("INSERT_MPTDOC", sql.VarChar(10), insertMPTDOC);
+
+    await req.query(`
+      INSERT INTO MAEPAB11 (
+        MPCODP, MPNUMC, HISCAMCTV, HISCAMEDO, HISCAMFEC, HISCAMHOR,
+        MPCEDU, MPTDOC, HISCAMUSU, HISCNSING
+      ) VALUES (
+        @INSERT_MPCODP, @MPNUMC, @NEXT_CTV, 'O', GETDATE(),
+        REPLACE(CONVERT(VARCHAR(8), GETDATE(), 108), '.', ':'), 
+        @INSERT_MPCEDU, @INSERT_MPTDOC, @USUARIO, @NEXT_NS
+      );
+    `);
+
+    await tx.commit();
+    return { success: true, cama: mpnumc, message: "Paciente retirado de la cama correctamente." };
+  } catch (err) {
+    await tx.rollback();
+    console.error("sacarPacienteDeCama error:", err);
+    throw err;
+  }
+}

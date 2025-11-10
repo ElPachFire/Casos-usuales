@@ -34,6 +34,13 @@ export default function CerrarFolioPage() {
     setShowPopup(false);
   };
 
+  // helper: normaliza documento (quita puntos/espacios/comas) y detecta negativos
+  const normalizeDoc = (s?: string | null) => (s == null ? "" : String(s).replace(/[.\s,]/g, "").trim());
+  const isDocNegative = (s?: string | null) => {
+    const n = normalizeDoc(s);
+    return /^-?\d+$/.test(n) && Number(n) < 0;
+  };
+
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setMensaje(null);
@@ -41,6 +48,12 @@ export default function CerrarFolioPage() {
 
     if (!HISCKEY.trim() || HISCSEC === "") {
       setMensaje("Completa Número de documento y Número del Folio.");
+      return;
+    }
+
+    // Validación: documento no puede ser negativo
+    if (isDocNegative(HISCKEY)) {
+      setMensaje("El número de documento no puede ser negativo.");
       return;
     }
 
@@ -88,6 +101,12 @@ export default function CerrarFolioPage() {
     setMensaje(null);
     if (!HISCKEY.trim() || HISCSEC === "") {
       setMensaje("Para consultar paciente completa el campo de Número de Documento y Número del Folio.");
+      return;
+    }
+
+    // Validación: documento no puede ser negativo
+    if (isDocNegative(HISCKEY)) {
+      setMensaje("El número de documento no puede ser negativo.");
       return;
     }
 
@@ -320,9 +339,22 @@ export default function CerrarFolioPage() {
                 background: "#fff",
               }}
             >
-              <option value="CC">CC</option>
-              <option value="TI">TI</option>
-              <option value="CE">CE</option>
+              <option value="AS"> AS </option>
+              <option value="CC"> CC </option>
+              <option value="CD"> CD </option>
+              <option value="CE"> CE</option>
+              <option value="DE"> DE </option>
+              <option value="MS"> MS</option>
+              <option value="NI"> NI </option>
+              <option value="NIT"> NIT </option>
+              <option value="NU"> NU </option>
+              <option value="NV"> NV </option>
+              <option value="PA"> PA </option>
+              <option value="PE"> PE </option>
+              <option value="NV"> PT </option>
+              <option value="PA"> RC </option>
+              <option value="PE"> SI </option>
+              <option value="TI"> TI </option>
             </select>
           </label>
 
@@ -438,7 +470,7 @@ export default function CerrarFolioPage() {
               </div>
               
               <div style={{ fontSize: 14, color: "#374151" }}>
-                <strong>Fecha del folio:</strong>{" "}
+                <strong>Fecha de admisión:</strong>{" "}
                 {patientInfo?.folioDate ? formatIsoToPlain(patientInfo.folioDate) : <span style={{ color: "#9ca3af" }}>No disponible</span>}
               </div>
 
