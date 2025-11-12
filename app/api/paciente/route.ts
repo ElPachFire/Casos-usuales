@@ -1,7 +1,5 @@
 import { NextResponse } from "next/server";
 import { buscarFolioDB, buscarNombrePacientePorFolio } from "../../../lib/data";
-import { getSQLPool } from "../../../lib/data";
-import sql from "mssql";
 
 export async function POST(request: Request) {
   try {

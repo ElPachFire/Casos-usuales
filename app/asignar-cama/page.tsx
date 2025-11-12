@@ -144,24 +144,29 @@ export default function AsignarCamaPage() {
 
     if (!documento.trim() || !cama.trim() || !pabellon.trim() || ingreso === "") {
       setMensaje("Completa los campos obligatorios.");
+      setTimeout(() => setMensaje(null), 5000);
       return;
     }
     if (Number(ingreso) < 0) {
       setMensaje("El número de ingreso no puede ser negativo.");
+      setTimeout(() => setMensaje(null), 5000);
       return;
     }
     if (pabellon === "" || Number(pabellon) < 0) {
       setMensaje("El pabellón es requerido y no puede ser negativo.");
+      setTimeout(() => setMensaje(null), 5000);
       return;
     }
     if (isDocNegative(documento)) {
       setMensaje("El número de documento no puede ser negativo.");
+      setTimeout(() => setMensaje(null), 5000);
       return;
     }
 
     // Si hay verificación y hay discrepancia, exigir confirmación
     if (patientInfo?.docMismatch && !confirmedPatient) {
       setMensaje("Antes de asignar, confirma el paciente en la verificación.");
+      setTimeout(() => setMensaje(null), 5000);
       return;
     }
 
@@ -187,16 +192,19 @@ export default function AsignarCamaPage() {
         setSuccess(true);
         setTimeout(() => {
           reset();
-        }, 900);
+        }, 3000);
       } else if (res.status === 409) {
         setMensaje(data.message || "Cama no disponible.");
+        setTimeout(() => setMensaje(null), 4000);
         setSuccess(false);
       } else {
         setMensaje(data.message || "Error al asignar la cama.");
+        setTimeout(() => setMensaje(null), 4000);
         setSuccess(false);
       }
     } catch (err) {
       setMensaje("Error de conexión con el servidor.");
+      setTimeout(() => setMensaje(null), 5000);
       setSuccess(false);
     } finally {
       setLoading(false);
