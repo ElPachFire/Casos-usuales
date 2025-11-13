@@ -505,3 +505,204 @@ export async function sacarPacienteDeCama(params: {
     throw err;
   }
 }
+
+/* Buscar ingresos por filtro (SQL Server) */
+export async function buscarIngresosPorFiltro(params: {
+  mpceduLike: string;
+  ingYear?: number;
+  ingMonth?: number;
+  ingDay?: number;
+}) {
+  const pool = await getSQLPool();
+  const req = pool.request();
+  req.input("MP_CEDU_LIKE", sql.VarChar(100), params.mpceduLike);
+  if (params.ingYear) req.input("ING_YEAR", sql.Int, params.ingYear);
+  if (params.ingMonth) req.input("ING_MONTH", sql.Int, params.ingMonth);
+  if (params.ingDay) req.input("ING_DAY", sql.Int, params.ingDay);
+
+  let q = `SELECT * FROM INGRESOS WHERE MPCedu LIKE @MP_CEDU_LIKE`;
+  if (params.ingYear) q += ` AND YEAR(IngFecAdm) = @ING_YEAR`;
+  if (params.ingMonth) q += ` AND MONTH(IngFecAdm) = @ING_MONTH`;
+  if (params.ingDay) q += ` AND DAY(IngFecAdm) = @ING_DAY`;
+
+  const res = await req.query(q);
+  return res.recordset ?? [];
+}
+
+/* Buscar HC por filtro (SQL Server) */
+export async function buscarHcPorFiltro(params: {
+  hisckeyLike: string;
+  hcYear?: number;
+  hiscsecFrom?: number;
+  hiscsecTo?: number;
+}) {
+  const pool = await getSQLPool();
+  const req = pool.request();
+  req.input("HISCKEY_LIKE", sql.VarChar(100), params.hisckeyLike);
+  if (params.hcYear) req.input("HC_YEAR", sql.Int, params.hcYear);
+  if (typeof params.hiscsecFrom !== "undefined") req.input("HIScFrom", sql.Int, params.hiscsecFrom);
+  if (typeof params.hiscsecTo !== "undefined") req.input("HIScTo", sql.Int, params.hiscsecTo);
+
+  let q = `SELECT FHCCodCto, * FROM HCCOM1 WHERE hisckey LIKE @HISCKEY_LIKE`;
+  if (params.hcYear) q += ` AND YEAR(hiscfk) = @HC_YEAR`;
+  if (typeof params.hiscsecFrom !== "undefined" && typeof params.hiscsecTo !== "undefined") {
+    q += ` AND (HISCSEC BETWEEN @HIScFrom AND @HIScTo)`;
+  }
+
+  const res = await req.query(q);
+  return res.recordset ?? [];
+}
+
+/**
+ * Aplica los UPDATEs en una transacción (reutilizable para varios mpcedu si lo necesitas).
+ * Recibe parámetros iguales a los que usabas en route.ts.
+ */
+export async function applyCambioContratos(params: {
+  keyExact: string;
+  hcUpdateFrom?: number;
+  hcUpdateTo?: number;
+  oldFHCCodCto?: string;
+  newFHCCodCto?: string;
+  hcYear?: number;
+  ingUpdateMPCedu?: string;
+  ingUpdateFilterNit?: string;
+  ingUpdateNewNit?: string;
+  ingUpdateIngCsc?: string;
+}) {
+  const pool = await getSQLPool();
+  const tx = pool.transaction();
+  await tx.begin();
+  const req = tx.request();
+  const diagnostics: any[] = [];
+
+  try {
+    // HCCOM1 update
+    if (params.newFHCCodCto && params.oldFHCCodCto && params.hcUpdateFrom && params.hcUpdateTo && params.hcYear) {
+      req.input("KEY_EXACT", sql.VarChar, params.keyExact);
+      req.input("SEC_FROM", sql.Int, params.hcUpdateFrom);
+      req.input("SEC_TO", sql.Int, params.hcUpdateTo);
+      req.input("OLD_CTO", sql.VarChar, norm(params.oldFHCCodCto));
+      req.input("NEW_CTO", sql.VarChar, norm(params.newFHCCodCto));
+      req.input("HC_YEAR", sql.Int, params.hcYear);
+
+      const updateHcQ = `
+        UPDATE HCCOM1
+        SET FHCCodCto = @NEW_CTO
+        WHERE hisckey = @KEY_EXACT
+          AND (HISCSEC BETWEEN @SEC_FROM AND @SEC_TO)
+          AND FHCCodCto = @OLD_CTO
+          AND YEAR(HISFSAL) = @HC_YEAR
+      `;
+      const updHc = await req.query(updateHcQ);
+      diagnostics.push({ table: "HCCOM1", rowsAffected: updHc.rowsAffected });
+    }
+
+    // INGRESOS update
+    if (params.ingUpdateMPCedu && params.ingUpdateFilterNit && params.ingUpdateNewNit && params.ingUpdateIngCsc) {
+      req.input("MPCEDU_EXACT", sql.VarChar, norm(params.ingUpdateMPCedu));
+      req.input("OLD_INGNIT", sql.VarChar, norm(params.ingUpdateFilterNit));
+      req.input("NEW_INGNIT", sql.VarChar, norm(params.ingUpdateNewNit));
+      req.input("INGCSC", sql.VarChar, norm(params.ingUpdateIngCsc));
+
+      const updateIngQ = `
+        UPDATE INGRESOS
+        SET IngNit = @NEW_INGNIT
+        WHERE MPCedu = @MPCEDU_EXACT
+          AND IngNit = @OLD_INGNIT
+          AND IngCsc = @INGCSC
+      `;
+      const updIng = await req.query(updateIngQ);
+      diagnostics.push({ table: "INGRESOS", rowsAffected: updIng.rowsAffected });
+    }
+
+    await tx.commit();
+    return { success: true, diagnostics };
+  } catch (e: any) {
+    await tx.rollback();
+    throw e;
+  }
+}
+
+// Normaliza cadenas (documentos, códigos) para usos en queries.
+export function norm(value?: string | null): string {
+  // quitar puntos, espacios y comas; devolver en mayúsculas para códigos
+  return String(value ?? "").replace(/[.\s,]/g, "").trim();
+}
+
+/* Buscar MENNIT en MAEPAC por documento exacto */
+export async function buscarMaepacPorDocumentoExact(mpcedu: string) {
+  const pool = await getSQLPool();
+  const req = pool.request();
+  req.input("MPCEDU", sql.VarChar(100), mpcedu);
+  try {
+    const q = `SELECT MENNIT, MPCedu FROM MAEPAC WHERE MPCedu = @MPCEDU`;
+    const res = await req.query(q);
+    return res.recordset ?? [];
+  } catch (err) {
+    console.error("❌ Error al buscar MAEPAC exacto:", err);
+    throw err;
+  }
+}
+
+/* Buscar MAEPAC por MENNIT (código de contrato) exacto */
+export async function buscarMaepacPorContratoExact(mennit: string) {
+  const pool = await getSQLPool();
+  const req = pool.request();
+  req.input("MENNIT", sql.VarChar(100), String(mennit).trim());
+  try {
+    const q = `SELECT MENNIT, MPCedu FROM MAEPAC WHERE MENNIT = @MENNIT`;
+    const res = await req.query(q);
+    return res.recordset ?? [];
+  } catch (err) {
+    console.error("❌ Error al buscar MAEPAC por contrato (MENNIT):", err);
+    throw err;
+  }
+}
+
+/* Buscar ingresos por documento exacto (con filtros opcionales de fecha) */
+export async function buscarIngresosPorDocumentoExact(MPCedu: string, ingYear?: number, ingMonth?: number, ingDay?: number) {
+  const pool = await getSQLPool();
+  const req = pool.request();
+  req.input("MPCEDU", sql.VarChar(100), String(MPCedu).trim());
+  if (typeof ingYear !== "undefined" && ingYear !== null) req.input("ING_YEAR", sql.Int, ingYear);
+  if (typeof ingMonth !== "undefined" && ingMonth !== null) req.input("ING_MONTH", sql.Int, ingMonth);
+  if (typeof ingDay !== "undefined" && ingDay !== null) req.input("ING_DAY", sql.Int, ingDay);
+
+  let q = `SELECT * FROM INGRESOS WHERE MPCedu = @MPCEDU`;
+  if (typeof ingYear !== "undefined" && ingYear !== null) q += ` AND YEAR(IngFecAdm) = @ING_YEAR`;
+  if (typeof ingMonth !== "undefined" && ingMonth !== null) q += ` AND MONTH(IngFecAdm) = @ING_MONTH`;
+  if (typeof ingDay !== "undefined" && ingDay !== null) q += ` AND DAY(IngFecAdm) = @ING_DAY`;
+
+  try {
+    const res = await req.query(q);
+    return res.recordset ?? [];
+  } catch (err) {
+    console.error("❌ Error buscarIngresosPorDocumentoExact:", err);
+    throw err;
+  }
+}
+
+/* Buscar HCCOM1 por hisckey/MPcedu exacto (con filtros opcionales de año y rango HISCSEC) */
+export async function buscarHcPorDocumentoExact(hisckey: string, hcYear?: number, hiscsecFrom?: number, hiscsecTo?: number) {
+  const pool = await getSQLPool();
+  const req = pool.request();
+  req.input("HISCKEY", sql.VarChar(100), String(hisckey).trim());
+  if (typeof hcYear !== "undefined" && hcYear !== null) req.input("HC_YEAR", sql.Int, hcYear);
+  if (typeof hiscsecFrom !== "undefined" && hiscsecFrom !== null) req.input("HISCFROM", sql.Int, hiscsecFrom);
+  if (typeof hiscsecTo !== "undefined" && hiscsecTo !== null) req.input("HISCTO", sql.Int, hiscsecTo);
+
+  let q = `SELECT * FROM HCCOM1 WHERE hisckey = @HISCKEY`;
+  if (typeof hcYear !== "undefined" && hcYear !== null) q += ` AND YEAR(hiscfk) = @HC_YEAR`;
+  if (typeof hiscsecFrom !== "undefined" && typeof hiscsecTo !== "undefined" && hiscsecFrom !== null && hiscsecTo !== null) {
+    q += ` AND (HISCSEC BETWEEN @HISCFROM AND @HISCTO)`;
+  }
+
+  try {
+    const res = await req.query(q);
+    return res.recordset ?? [];
+  } catch (err) {
+    console.error("❌ Error buscarHcPorDocumentoExact:", err);
+    throw err;
+  }
+}
+
