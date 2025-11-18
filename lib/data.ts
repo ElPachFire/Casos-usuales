@@ -706,3 +706,86 @@ export async function buscarHcPorDocumentoExact(hisckey: string, hcYear?: number
   }
 }
 
+export async function buscarCitaPorNumero(pool: sql.ConnectionPool, citNum: string) {
+    return pool.request()
+        .input('citNum', citNum)
+        .query(`
+            SELECT * FROM CITMED WHERE CITNUM = @citNum;
+            SELECT * FROM CITMED1 WHERE CITNUM = @citNum;
+            SELECT * FROM CITMED2 WHERE CITNUM = @citNum;
+            SELECT * FROM CITMED3 WHERE CITNUM = @citNum;
+        `);
+}
+
+export async function buscarCtrlCitas(pool: sql.ConnectionPool, citNum: string) {
+    return pool.request()
+        .input('citNum', citNum)
+        .query(`SELECT * FROM CTRLCITAS WHERE CITNUM = @citNum;`);
+}
+
+export async function buscarHcPorClave(pool: sql.ConnectionPool, hisckey: string, histipdoc?: string, hiscsec?: string) {
+    const req = pool.request().input('hisckey', hisckey);
+    let sql = `SELECT * FROM HCCOM5 WHERE HISCKEY = @hisckey`;
+    if (histipdoc) { req.input('histipdoc', histipdoc); sql += ` AND HISTIPDOC = @histipdoc`; }
+    if (hiscsec) { req.input('hiscsec', hiscsec); sql += ` AND HISCSEC = @hiscsec`; }
+    sql += `; SELECT * FROM HCCOM51 WHERE HISCKEY = @hisckey` +
+           (histipdoc ? ` AND HISTIPDOC = @histipdoc` : '') +
+           (hiscsec ? ` AND HISCSEC = @hiscsec` : '') + `;`;
+    return req.query(sql);
+}
+
+export async function applyDesconfirmarCita(pool: sql.ConnectionPool, params: {
+    citNum: string,
+    hisckey?: string,
+    histipdoc?: string,
+    hiscsec?: string,
+    citpro?: string
+}) {
+    const tx = pool.transaction();
+    await tx.begin();
+    try {
+        const r = tx.request().input('citNum', params.citNum);
+        await r.query(`
+            UPDATE CITMED SET CITESTP = 'R', CITCANCEP = 'N' WHERE CITNUM = @citNum;
+            UPDATE CITMED1 SET CITESTA = 'R', CITCANCE = 'N' WHERE CITNUM = @citNum;
+            UPDATE CITMED3 SET CITPROEST = 'R' WHERE CITNUM = @citNum;
+            UPDATE CITMED2 SET CITCANCEM = 'N' WHERE CITNUM = @citNum;
+        `);
+
+        // delete control rows where status is not 'R'
+        await tx.request().input('citNum', params.citNum)
+            .query(`DELETE FROM CTRLCITAS WHERE CITNUM = @citNum AND CITSTSCIT <> 'R';`);
+
+        // optional HC updates if provided
+        if (params.hisckey && params.citpro) {
+            const req2 = tx.request()
+                .input('hisckey', params.hisckey)
+                .input('histipdoc', params.histipdoc || '')
+                .input('hiscsec', params.hiscsec || '')
+                .input('citpro', params.citpro);
+
+            await req2.query(`
+                UPDATE HCCOM5
+                SET HCPRSTGR = 'O'
+                WHERE HISCKEY = @hisckey
+                  AND (@histipdoc = '' OR HISTIPDOC = @histipdoc)
+                  AND (@hiscsec = '' OR HISCSEC = @hiscsec)
+                  AND HCPRCCOD = @citpro;
+
+                UPDATE HCCOM51
+                SET HCPRCEST = 'O'
+                WHERE HISCKEY = @hisckey
+                  AND (@histipdoc = '' OR HISTIPDOC = @histipdoc)
+                  AND (@hiscsec = '' OR HISCSEC = @hiscsec)
+                  AND HCPRCCOD = @citpro;
+            `);
+        }
+
+        await tx.commit();
+        return { ok: true };
+    } catch (err) {
+        await tx.rollback();
+        throw err;
+    }
+}
+

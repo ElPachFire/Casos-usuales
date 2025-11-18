@@ -7,7 +7,6 @@ type ReqBody = {
   ingMonth?: number;
   ingDay?: number;
   hcYear?: number;
-  // posibles variantes que puede enviar el cliente
   hiscsecFrom?: number;
   hiscsecTo?: number;
   hcUpdateFrom?: number;
@@ -15,11 +14,13 @@ type ReqBody = {
   action?: "apply" | "preview";
   oldFHCCodCto?: any;
   newFHCCodCto?: any;
-  ingUpdateMPCedu?: any;
-  ingUpdateFilterNit?: any;
-  ingUpdateNewNit?: any;
-  ingUpdateIngCsc?: any;
   contractCode?: string;
+  // campos para actualizar IngNit / IngCsc
+  ingUpdateMPCedu?: string;
+  ingUpdateFilterNit?: string;
+  ingUpdateNewNit?: string;
+  ingUpdateIngCsc?: string;
+  ingUpdateNewIngCsc?: string;
 };
 
 export async function POST(request: Request) {
@@ -32,6 +33,13 @@ export async function POST(request: Request) {
 
     const action = body.action === "apply" ? "apply" : "preview";
 
+    // Validación: si en APPLY se intenta cambiar MPCedu, exigir ingUpdateIngCsc (folio actual)
+    if (action === "apply") {
+      if (body.ingUpdateMPCedu && !body.ingUpdateIngCsc) {
+        return NextResponse.json({ success: false, message: "Para cambiar MPCedu es obligatorio especificar ingUpdateIngCsc (folio actual)." }, { status: 400 });
+      }
+    }
+    
     // normalizar/estandarizar los posibles nombres de rango hiscsec
     const hiscFrom = typeof body.hcUpdateFrom !== "undefined" ? body.hcUpdateFrom : (body.hiscsecFrom ?? undefined);
     const hiscTo = typeof body.hcUpdateTo !== "undefined" ? body.hcUpdateTo : (body.hiscsecTo ?? undefined);
@@ -81,24 +89,27 @@ export async function POST(request: Request) {
     // apply -> ejecutar applyCambioContratos por cada MPCedu resuelto (uniqueMpc)
     for (const key of uniqueMpc) {
       try {
-        // pasar parámetros estandarizados al apply
-        const res = await applyCambioContratos({
+        const applyParams: any = {
           keyExact: key,
           hcUpdateFrom: hiscFrom,
           hcUpdateTo: hiscTo,
           oldFHCCodCto: body.oldFHCCodCto ?? body.contractCode,
           newFHCCodCto: body.newFHCCodCto,
-          hcYear: body.hcYear,
-          ingUpdateMPCedu: body.ingUpdateMPCedu,
-          ingUpdateFilterNit: body.ingUpdateFilterNit,
-          ingUpdateNewNit: body.ingUpdateNewNit,
-          ingUpdateIngCsc: body.ingUpdateIngCsc
-        });
-        diagnostics.updates.push({ key, ok: true, details: res.diagnostics ?? [] });
-      } catch (e: any) {
-        diagnostics.updates.push({ key, ok: false, error: e?.message ?? String(e) });
-      }
-    }
+          hcYear: body.hcYear
+        };
+        if (body.ingUpdateIngCsc) {
+          applyParams.ingUpdateMPCedu = body.ingUpdateMPCedu;
+          applyParams.ingUpdateFilterNit = body.ingUpdateFilterNit;
+          applyParams.ingUpdateNewNit = body.ingUpdateNewNit;
+          applyParams.ingUpdateIngCsc = body.ingUpdateIngCsc;
+          applyParams.ingUpdateNewIngCsc = body.ingUpdateNewIngCsc;
+        }
+        const res = await applyCambioContratos(applyParams);
+         diagnostics.updates.push({ key, ok: true, details: res.diagnostics ?? [] });
+       } catch (e: any) {
+         diagnostics.updates.push({ key, ok: false, error: e?.message ?? String(e) });
+       }
+     }
 
     // Resultado final (apply)
     return NextResponse.json({ success: true, action: "apply", ingresosSample: ingresos.slice(0,50), hcSample: hcRows.slice(0,50), maepacSample: maepacRows.slice(0,50), diagnostics }, { status: 200 });

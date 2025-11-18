@@ -26,11 +26,13 @@ export default function CambioContratosPage(): React.JSX.Element {
   const [contractCode, setContractCode] = useState("");
   const [hcUpdateFrom, setHcUpdateFrom] = useState("");
   const [hcUpdateTo, setHcUpdateTo] = useState("");
-  // opciones de actualización para INGRESOS (opcionales)
+
+  // parámetros para actualizar INGRESOS (IngNit y folio IngCsc)
   const [ingUpdateMPCedu, setIngUpdateMPCedu] = useState("");
   const [ingUpdateFilterNit, setIngUpdateFilterNit] = useState("");
   const [ingUpdateNewNit, setIngUpdateNewNit] = useState("");
-  const [ingUpdateIngCsc, setIngUpdateIngCsc] = useState("");
+  const [ingUpdateIngCsc, setIngUpdateIngCsc] = useState("");      // folio actual obligatorio
+  const [ingUpdateNewIngCsc, setIngUpdateNewIngCsc] = useState(""); // nuevo folio (opcional si solo cambia nit)
 
   // validaciones simples para los parámetros de update
   const updateParamsError = (() => {
@@ -39,6 +41,10 @@ export default function CambioContratosPage(): React.JSX.Element {
     if (hcUpdateFrom && hcUpdateTo) {
       const a = Number(hcUpdateFrom), b = Number(hcUpdateTo);
       if (Number.isFinite(a) && Number.isFinite(b) && a > b) return "HISCSEC from no puede ser mayor que to.";
+    }
+    // Bloqueo adicional: si se intenta cambiar MPCedu, exigir folio actual (IngCsc)
+    if (ingUpdateMPCedu && !ingUpdateIngCsc) {
+      return "Para cambiar MPCedu es obligatorio indicar el folio (IngCsc) actual.";
     }
     return null;
   })();
@@ -61,13 +67,14 @@ export default function CambioContratosPage(): React.JSX.Element {
   };
 
   const previewAction = async () => {
-    if (!mpcedu.trim()) {
-      setMessage("Ingrese el número del documento antes de previsualizar.");
+    if (!mpcedu.trim() && !contractCode.trim()) {
+      setMessage("Ingrese el número del documento o el código de contrato antes de previsualizar.");
       return;
     }
     setLoadingPreview(true); setMessage(null); setPreview(null); setDiagnostics(null);
     try {
       const payload: any = { mpcedu, docType };
+      if (contractCode) payload.contractCode = contractCode;
       if (ingYear) payload.ingYear = Number(ingYear);
       if (ingMonth) payload.ingMonth = Number(ingMonth);
       if (ingDay) payload.ingDay = Number(ingDay);
@@ -78,10 +85,13 @@ export default function CambioContratosPage(): React.JSX.Element {
       if (newFHCCodCto) payload.newFHCCodCto = newFHCCodCto;
       if (hcUpdateFrom) payload.hcUpdateFrom = Number(hcUpdateFrom);
       if (hcUpdateTo) payload.hcUpdateTo = Number(hcUpdateTo);
+
+      // añadir parámetros para actualización de INGRESOS
       if (ingUpdateMPCedu) payload.ingUpdateMPCedu = ingUpdateMPCedu;
       if (ingUpdateFilterNit) payload.ingUpdateFilterNit = ingUpdateFilterNit;
       if (ingUpdateNewNit) payload.ingUpdateNewNit = ingUpdateNewNit;
       if (ingUpdateIngCsc) payload.ingUpdateIngCsc = ingUpdateIngCsc;
+      if (ingUpdateNewIngCsc) payload.ingUpdateNewIngCsc = ingUpdateNewIngCsc;
 
       // no establecer defaults aquí: aplicar solo lo que el usuario suministre
       payload.action = "preview";
@@ -106,8 +116,8 @@ export default function CambioContratosPage(): React.JSX.Element {
 
   // abrir modal de confirmación
   const applyAction = () => {
-    if (!mpcedu.trim()) {
-      setMessage("Ingrese documento (mpcedu) antes de aplicar.");
+    if (!mpcedu.trim() && !contractCode.trim()) {
+      setMessage("Ingrese documento (mpcedu) o código de contrato antes de aplicar.");
       return;
     }
     if (updateParamsError) {
@@ -123,6 +133,7 @@ export default function CambioContratosPage(): React.JSX.Element {
     setLoadingApply(true); setMessage(null);
     try {
       const payload: any = { mpcedu, docType, action: "apply" };
+      if (contractCode) payload.contractCode = contractCode;
       if (ingYear) payload.ingYear = Number(ingYear);
       if (ingMonth) payload.ingMonth = Number(ingMonth);
       if (ingDay) payload.ingDay = Number(ingDay);
@@ -133,10 +144,13 @@ export default function CambioContratosPage(): React.JSX.Element {
       if (newFHCCodCto) payload.newFHCCodCto = newFHCCodCto;
       if (hcUpdateFrom) payload.hcUpdateFrom = Number(hcUpdateFrom);
       if (hcUpdateTo) payload.hcUpdateTo = Number(hcUpdateTo);
+
+      // añadir parámetros para actualización de INGRESOS
       if (ingUpdateMPCedu) payload.ingUpdateMPCedu = ingUpdateMPCedu;
       if (ingUpdateFilterNit) payload.ingUpdateFilterNit = ingUpdateFilterNit;
       if (ingUpdateNewNit) payload.ingUpdateNewNit = ingUpdateNewNit;
       if (ingUpdateIngCsc) payload.ingUpdateIngCsc = ingUpdateIngCsc;
+      if (ingUpdateNewIngCsc) payload.ingUpdateNewIngCsc = ingUpdateNewIngCsc;
 
       // no establecer defaults aquí: aplicar solo lo que el usuario suministre
 
@@ -186,9 +200,10 @@ export default function CambioContratosPage(): React.JSX.Element {
     if (!preview) return null;
     const ingresos = (preview.ingresos ?? []).map((r: any) => ({ ...r }));
     const hc = (preview.hc ?? []).map((r: any) => {
-      const HCCodCto = r.HCCodCto ?? r.FHCCodCto ?? r.hfccodcto ?? r.fhccodcto ?? r.fhccodcto;
-      const HCCodEmp = r.HCCodEmp ?? r.HCCODEMP ?? r.hccodemp ?? r.hccodemP ?? r.HCCodEmp;
-      return { ...r, HCCodCto, HCCodEmp };
+      const HCCodCto = r.HCCodCto ?? r.FHCCodCto ?? r.hfccodcto ?? r.fhccodcto ?? r.FHCCodCto ?? r.fhccodcto;
+      const HCCodEmp = r.HCCodEmp ?? r.HCCODEMP ?? r.hccodemp ?? r.hccodemP ?? r.hccodemp;
+      const HISCSEC = r.HISCSEC ?? r.hiscsec ?? r.HisCsec ?? r.hiscCsec ?? r.hiscsec;
+      return { ...r, HCCodCto, HCCodEmp, HISCSEC };
     });
     const maepac = (preview.maepac ?? []).map((r: any) => {
       const MENNIT = r.MENNIT ?? r.mennit ?? r.MenNit ?? r.MenNit;
@@ -240,18 +255,20 @@ export default function CambioContratosPage(): React.JSX.Element {
     );
   };
 
-  const isDisabledPreview = loadingPreview || !!docError || !mpcedu.trim();
-  const isDisabledApply = loadingApply || !!docError || !mpcedu.trim() || !!updateParamsError;
+  // aceptar contractCode como input válido también
+  const hasInput = !!mpcedu.trim() || !!contractCode.trim();
+  const isDisabledPreview = loadingPreview || !!docError || !hasInput;
+  const isDisabledApply = loadingApply || !!docError || !hasInput || !!updateParamsError;
 
   return (
-    <main style={{ padding: 24, maxWidth: 1200, margin: "0 auto", fontFamily: "Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Arial" }}>
-      {/* confirm modal */}
+    <main style={{ maxWidth: 1200, margin: "0 auto", padding: "24px 16px", fontFamily: "sans-serif" }}>
+      {/* modal de confirmación */}
       {showConfirm && (
         <div role="dialog" aria-modal="true" style={{ position: "fixed", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", background: "rgba(2,6,23,0.5)", zIndex: 60 }}>
           <div style={{ width: "100%", maxWidth: 560, background: "#fff", borderRadius: 12, padding: 20, boxShadow: "0 20px 40px rgba(2,6,23,0.2)" }}>
             <h3 style={{ margin: 0, fontSize: 16, color: "#0f172a" }}>Confirmar aplicación de cambios</h3>
             <p style={{ marginTop: 8, color: "#374151" }}>
-              Vas a ejecutar los UPDATEs para el documento <strong>{mpcedu}</strong> (tipo <strong>{docType}</strong>). ¿Deseas continuar?
+              Vas a actualizar los datos para el documento <strong>{mpcedu}</strong> (tipo <strong>{docType}</strong>). ¿Deseas continuar?
             </p>
 
             <div style={{ display: "flex", gap: 10, marginTop: 14 }}>
@@ -293,7 +310,7 @@ export default function CambioContratosPage(): React.JSX.Element {
       </div>
 
       <section style={{ background: "#ffffff", padding: 18, borderRadius: 10, boxShadow: "0 6px 18px rgba(2,6,23,0.04)", marginBottom: 16 }}>
-        {/* Form area */}
+        {/* Area del Formulario */}
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
           <div>
             <label style={{ display: "block", fontSize: 13, marginBottom: 6 }}>Número del documento</label>
@@ -342,33 +359,27 @@ export default function CambioContratosPage(): React.JSX.Element {
           </button>
         </div>
 
-        {/* Parámetros de actualización (opcional) */}
+        {/* Parámetros de actualización*/}
         <div style={{ marginTop: 12, borderTop: "1px solid #eef2ff", paddingTop: 12, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
           <div style={{ display: "flex", gap: 8 }}>
-            <input
-              placeholder="Código de contrato (máx 15 caracteres)"
-              value={contractCode}
-              onChange={e => setContractCode(e.target.value.slice(0, 15))}
-              maxLength={15}
-              style={{ flex: 1, padding: "8px 10px", borderRadius: 8, border: "1px solid #e6edf3" }}
-            />
-            <input placeholder="New FHCCodCto (nuevo)" value={newFHCCodCto} onChange={e => setNewFHCCodCto(e.target.value)} style={{ flex: 1, padding: "8px 10px", borderRadius: 8, border: "1px solid #e6edf3" }} />
+            <input placeholder="Nuevo código de contrato (HCCOM1)" value={newFHCCodCto} onChange={e => setNewFHCCodCto(e.target.value)} style={{ flex: 1, padding: "8px 10px", borderRadius: 8, border: "1px solid #e6edf3" }} />
           </div>
 
           <div style={{ display: "flex", gap: 8 }}>
-            <input placeholder="HISCSEC from" value={hcUpdateFrom} onChange={e => setHcUpdateFrom(e.target.value.replace(/\D/g, ""))} style={{ width: 140, padding: "8px 10px", borderRadius: 8, border: "1px solid #e6edf3" }} />
-            <input placeholder="HISCSEC to" value={hcUpdateTo} onChange={e => setHcUpdateTo(e.target.value.replace(/\D/g, ""))} style={{ width: 140, padding: "8px 10px", borderRadius: 8, border: "1px solid #e6edf3" }} />
+            <input placeholder="Desde que folio" value={hcUpdateFrom} onChange={e => setHcUpdateFrom(e.target.value.replace(/\D/g, ""))} style={{ width: 140, padding: "8px 10px", borderRadius: 8, border: "1px solid #e6edf3" }} />
+            <input placeholder="Hasta que folio" value={hcUpdateTo} onChange={e => setHcUpdateTo(e.target.value.replace(/\D/g, ""))} style={{ width: 140, padding: "8px 10px", borderRadius: 8, border: "1px solid #e6edf3" }} />
           </div>
 
           <div style={{ display: "flex", gap: 8 }}>
-            <input placeholder="ingUpdateMPCedu (nuevo MPCedu)" value={ingUpdateMPCedu} onChange={e => setIngUpdateMPCedu(e.target.value)} style={{ flex: 1, padding: "8px 10px", borderRadius: 8, border: "1px solid #e6edf3" }} />
-            <input placeholder="ingUpdateNewNit" value={ingUpdateNewNit} onChange={e => setIngUpdateNewNit(e.target.value)} style={{ width: 180, padding: "8px 10px", borderRadius: 8, border: "1px solid #e6edf3" }} />
+            <input placeholder="Actualizar cédula (Opcional)" value={ingUpdateMPCedu} onChange={e => setIngUpdateMPCedu(e.target.value)} style={{ flex: 1, padding: "8px 10px", borderRadius: 8, border: "1px solid #e6edf3" }} />
+            <input placeholder="Nit actual" value={ingUpdateFilterNit} onChange={e => setIngUpdateFilterNit(e.target.value)} style={{ width: 180, padding: "8px 10px", borderRadius: 8, border: "1px solid #e6edf3" }} />
+          </div>
+          <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+            <input placeholder="Nuevo Nit" value={ingUpdateNewNit} onChange={e => setIngUpdateNewNit(e.target.value)} style={{ width: 180, padding: "8px 10px", borderRadius: 8, border: "1px solid #e6edf3" }} />
+            <input placeholder="Actualizar folio" value={ingUpdateIngCsc} onChange={e => setIngUpdateIngCsc(e.target.value.replace(/\D/g, ""))} style={{ width: 180, padding: "8px 10px", borderRadius: 8, border: "1px solid #e6edf3" }} />
+            <input placeholder="Nuevo folio" value={ingUpdateNewIngCsc} onChange={e => setIngUpdateNewIngCsc(e.target.value.replace(/\D/g, ""))} style={{ width: 180, padding: "8px 10px", borderRadius: 8, border: "1px solid #e6edf3" }} />
           </div>
 
-          <div style={{ display: "flex", gap: 8 }}>
-            <input placeholder="ingUpdateFilterNit (filter)" value={ingUpdateFilterNit} onChange={e => setIngUpdateFilterNit(e.target.value)} style={{ width: 180, padding: "8px 10px", borderRadius: 8, border: "1px solid #e6edf3" }} />
-            <input placeholder="ingUpdateIngCsc" value={ingUpdateIngCsc} onChange={e => setIngUpdateIngCsc(e.target.value)} style={{ width: 180, padding: "8px 10px", borderRadius: 8, border: "1px solid #e6edf3" }} />
-          </div>
           {updateParamsError && <div style={{ gridColumn: "1 / -1", color: "#b91c1c", fontSize: 13 }}>{updateParamsError}</div>}
         </div>
       </section>
@@ -407,6 +418,7 @@ export default function CambioContratosPage(): React.JSX.Element {
                 <div style={{ marginTop: 8 }}>
                   {renderTable(normalizedPreview?.hc ?? [], [
                     { key: "HCCodCto", label: "Código de contrato" },
+                    { key: "HISCSEC", label: "Folio" },
                   ])}
                 </div>
               </div>
