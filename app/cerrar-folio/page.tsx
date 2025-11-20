@@ -2,7 +2,6 @@
 
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Time } from "mssql";
 
 export default function CerrarFolioPage() {
   const router = useRouter();

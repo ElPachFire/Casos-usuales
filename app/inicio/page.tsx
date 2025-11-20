@@ -160,6 +160,21 @@ export default function InicioPage() {
               <p style={{ marginTop: 8, color: "#6b7280" }}>Desconfirmar una cita previamente agendada.</p>
             </article>
           </Link>
+
+          <Link href="/apicitas" style={{ textDecoration: "none" }}>
+                       <article
+              style={{
+                background: "#fff",
+                padding: 18,
+                borderRadius: 10,
+                boxShadow: "0 8px 20px rgba(2,6,23,0.06)",
+                color: "#0f172a",
+              }}
+            >
+              <h3 style={{ margin: 0, fontSize: 16 }}>API Citas</h3>
+              <p style={{ marginTop: 8, color: "#6b7280" }}>Interfaz para gestionar citas médicas.</p>
+            </article>
+          </Link>
         </div>
         <footer style={{ textAlign: "center", color: "#94a3b8", marginTop: 12 }}>
           © {new Date().getFullYear()} Sistema — Casos frecuentes

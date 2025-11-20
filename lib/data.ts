@@ -789,3 +789,72 @@ export async function applyDesconfirmarCita(pool: sql.ConnectionPool, params: {
     }
 }
 
+export async function buscarCitasDesde(pool: any, dateFrom: string = "20240708", dateTo: string = "20991231", states: string = "R,C,I,N") {
+  const req = pool.request();
+  req.input("dateFrom", sql.VarChar(20), dateFrom);
+  req.input("dateTo", sql.VarChar(20), dateTo);
+  req.input("states", sql.VarChar(100), states);
+
+  const q = `
+    SELECT DISTINCT
+      c.citnum AS num_cita,
+      c.cittipdoc AS tipo_documento,
+      c.citced AS cedula,
+      cb.MPNOMC AS nombre,
+      CASE 
+        WHEN c.citesta = 'R' THEN 'RESERVADA' 
+        WHEN c.citesta = 'C' THEN 'CONFIRMADA' 
+        WHEN c.citesta = 'I' THEN 'INCUMPLIDA' 
+        WHEN c.citesta = 'N' THEN 'CANCELADA' 
+        ELSE c.citesta END AS estado_cita,
+      (SELECT TOP 1 m2.menome
+       FROM citmed2 c2a
+       INNER JOIN maeesp m2 ON c2a.mecode = m2.mecode
+       WHERE c2a.citnum = c.citnum AND c2a.citemp = c.citemp AND c2a.citsed = c.citsed
+      ) AS especialidad,
+      CAST(c.CitFecPa AS DATE) AS fecha_cita,
+      c.CitHorIPa AS hora_cita,
+      (SELECT STUFF((
+         SELECT DISTINCT ', ' + ISNULL(md2.mmnomm,'')
+         FROM citmed2 c2b
+         INNER JOIN maemed1 md2 ON c2b.MMCODM = md2.mmcodm
+         WHERE c2b.citnum = c.citnum AND c2b.citemp = c.citemp AND c2b.citsed = c.citsed
+         FOR XML PATH(''), TYPE).value('.', 'nvarchar(max)'), 1, 2, '')
+      ) AS especialistas,
+      (SELECT STUFF((
+         SELECT ', ' + ISNULL(mp2.prnomb,'')
+         FROM citmed3 c3b
+         LEFT JOIN maepro mp2 ON c3b.citprocod = mp2.prcodi
+         WHERE c3b.citnum = c.citnum AND c3b.citemp = c.citemp AND c3b.citsed = c.citsed
+         FOR XML PATH(''), TYPE).value('.', 'nvarchar(max)'), 1, 2, '')
+      ) AS procedimientos,
+      (SELECT STUFF((
+         SELECT ', ' + ISNULL(c3b.CitProCod,'')
+         FROM citmed3 c3b
+         WHERE c3b.citnum = c.citnum AND c3b.citemp = c.citemp AND c3b.citsed = c.citsed
+         FOR XML PATH(''), TYPE).value('.', 'nvarchar(max)'), 1, 2, '')
+      ) AS codigos_procedimiento
+    FROM citmed1 c
+    INNER JOIN CAPBAS cb ON c.citced = cb.MPCedu AND c.cittipdoc = cb.MPTDoc
+    WHERE CAST(c.CitFecPa AS DATE) BETWEEN CONVERT(date, @dateFrom, 112) AND CONVERT(date, @dateTo, 112)
+      AND c.citesta IN (SELECT value FROM STRING_SPLIT(@states, ','));
+  `;
+
+  const res = await req.query(q);
+  return res.recordset ?? [];
+}
+
+export async function buscarCitasPorCedulaEnCITMED3(pool: any, cedula: string) {
+  const req = pool.request();
+  req.input("cedula", sql.VarChar(50), cedula);
+  const q = `SELECT * FROM CITMED3 c WHERE c.citced = @cedula;`;
+  const res = await req.query(q);
+  return res.recordset;
+}
+
+export async function listarMaepro(pool: any) {
+  const req = pool.request();
+  const q = `SELECT * FROM maepro;`;
+  const res = await req.query(q);
+  return res.recordset;
+}

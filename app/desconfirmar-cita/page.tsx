@@ -86,65 +86,32 @@ export default function DesconfirmarCitaPage() {
     width: "100%",
   };
 
-  function renderTable(title: string, rows: any[]) {
+  function renderTable(arg1: any, arg2?: any, arg3?: any) {
+    // Usos soportados:
+    // 1) renderTable(title: string, rows: any[], columnsSpec?: {key,label}[])
+    // 2) renderTable(rows: any[], columnsSpec?: {key,label}[])  <-- título se autodetermina
+    let title: string;
+    let rows: any[] = [];
+    let columnsSpec: { key: string; label: string }[] | undefined;
+
+    if (typeof arg1 === "string") {
+      title = arg1;
+      rows = Array.isArray(arg2) ? arg2 : [];
+      columnsSpec = Array.isArray(arg3) ? arg3 : undefined;
+    } else {
+      rows = Array.isArray(arg1) ? arg1 : [];
+      columnsSpec = Array.isArray(arg2) ? arg2 : undefined;
+      title = "Tabla";
+      if (rows && rows.length > 0) {
+        const firstKey = Object.keys(rows[0])[0] || "";
+        title = firstKey.toUpperCase().startsWith("CIT") ? "Citas" :
+                firstKey.toUpperCase().startsWith("HIS") ? "Historia clínica" :
+                firstKey.toUpperCase().startsWith("MP") ? "Paciente" :
+                "Resultados";
+      }
+    }
+
     if (!rows || rows.length === 0) return null;
-
-    const colLabels: Record<string, string> = {
-      // CITMED / CITMED1 / CITMED2 / CITMED3
-      CITNUM: "Folio",
-      CITFECHA: "Fecha cita",
-      CITHORA: "Hora cita",
-      CITPRO: "Procedimiento",
-      CITPROEST: "Estado procedimiento (CITMED3)",
-      CITESTP: "Estado cita (principal)",
-      CITESTA: "Estado cita (detalle)",
-      CITCANCEP: "Cancelado (principal)",
-      CITCANCE: "Cancelado (detalle)",
-      CITCANCEM: "Cancelado (mensaje)",
-      CITOBS: "Observaciones cita",
-
-      // Control de citas (CTRLCITAS)
-      CITSTSCIT: "Estado control",
-      CTRLFECHA: "Fecha control",
-      CTRLHORA: "Hora control",
-      CTRLUSR: "Usuario control",
-      CTRLDESC: "Descripción / motivo control",
-
-      // Paciente / identificación
-      HISCKEY: "Documento (clave historia)",
-      HISTIPDOC: "Tipo doc",
-      MPCedu: "Documento (MPCedu)",
-      DOCUMENTO: "Documento",
-      NUMDOC: "Número documento",
-      NOMBRE: "Nombre",
-      APELLIDO: "Apellido",
-      MPNom: "Nombre paciente",
-      MPAPE: "Apellidos paciente",
-
-      // Ingresos
-      IngNit: "NIT / Contrato",
-      IngCsc: "Folio ingreso",
-      IngFecAdm: "Fecha admisión",
-      IngFecEgr: "Fecha egreso",
-
-      // Historia clínica / procedimientos (HCCOM5 / HCCOM51)
-      HISCSEC: "CSEC",
-      HCPRCCOD: "Código procedimiento (HC)",
-      HCPRCEST: "Estado procedimiento (HC)",
-      HCPRSTGR: "Estado grupo procedimiento",
-      HCPRCUSR: "Usuario procedimiento (HC)",
-      HCPRCFEC: "Fecha procedimiento (HC)",
-
-      // Contratos / MAEPAC
-      FHCCodCto: "Contrato (HC)",
-      MENNIT: "Contrato (MAEPAC)",
-
-      // Auditoría / misc
-      CREATED_BY: "Creado por",
-      UPDATED_BY: "Modificado por",
-      CREATED_AT: "Creado en",
-      UPDATED_AT: "Modificado en",
-    };
 
     function prettify(key: string) {
       return key
@@ -156,13 +123,71 @@ export default function DesconfirmarCitaPage() {
         .join(" ");
     }
 
-    const cols = Object.keys(rows[0] || {});
-    const headers = cols.map((c) => colLabels[c] ?? prettify(c));
-
     function formatCell(v: any) {
       if (v === null || v === undefined) return "";
       if (typeof v === "string" && /^\d{4}-\d{2}-\d{2}T/.test(v)) return v.slice(0, 19).replace("T", " ");
       return String(v);
+    }
+
+    // label helper que reconoce variantes (p. ej. "Hcprc Cod", "HcprcCod", "HCPRCCOD")
+    function labelForKey(rawKey: string) {
+      const normalized = rawKey.replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
+
+      // reglas por patrón (cubre variantes con/ sin espacios)
+      if (/HISCKEY|HISCKEY|HISCK/.test(normalized)) return "Documento";
+      if (/HISTIPDOC|TIPDOC|TIPDOCO?/.test(normalized)) return "Tipo de documento";
+      if (/HISCSEC|CSEC/.test(normalized)) return "Folio";
+      if (/HCPRCCOD|PRCCOD|PRC.*COD/.test(normalized)) return "Código procedimiento";
+      if (/CNS|CONS|CONSEC|PRCCNS/.test(normalized)) return "Consecutivo";
+      if (/TPO|TIPO|TPOP/.test(normalized)) return "Tipo procedimiento";
+      if (/PRCEST|PRCEST|EST|ESTADO/.test(normalized)) return "Estado procedimiento";
+      if (/HCFCHR|HRORD|HCFCHR|HR.*ORD/.test(normalized)) return "Hora orden";
+      if (/HCFHRAP|HRAP|HR.*AP/.test(normalized)) return "Hora aprobación";
+      if (/RESULT|HCRESULT|HCRE?SULT/.test(normalized)) return "Resultado";
+      if (/RPRUSRRGS|USRRGS|USR|USUARIO/.test(normalized)) return "Usuario registro";
+      if (/CONCLU|HCCONCLU|CONCLU/.test(normalized)) return "Conclusión";
+      if (/CITMEDNUM|CITNUM|CITNUMERO/.test(normalized)) return "Número cita";
+      if (/CITMEDPRO|CITPRO|CITPROCEDIMIENTO/.test(normalized)) return "Código procedimiento cita";
+      if (/CITMEDFECHA|CITFECHA|CITMEDFEC|FECHA/.test(normalized)) return "Fecha cita";
+      if (/CITMEDHORA|CITHORA|CITMEDHR|HORA/.test(normalized)) return "Hora cita";
+      if (/CITMEDCONF|CITCONF|CONFIRMADA?/.test(normalized)) return "Confirmada";
+      if (/CITMEDESTADO|CITESTADO|ESTADO/.test(normalized)) return "Estado cita";
+      if (/CITMEDMOTIVO|CITMOTIVO|MOTIVO/.test(normalized)) return "Motivo cita";
+      if (/CITMEDOBS|CITOBS|OBSERVACION|OBS/.test(normalized)) return "Observación cita";
+      if (/CITMEDUSRRGS|CITUSRRGS|USRRGS|USR|USUARIO/.test(normalized)) return "Usuario registro cita";
+      if (/CITMEDFECREG|CITFECREG|FECREG/.test(normalized)) return "Fecha registro cita";
+      if (/CTRLCITASCITNUM|CITNUM|CITNUMERO/.test(normalized)) return "Número cita";
+      if (/CTRLCITASINTENTOS|INTENTOS/.test(normalized)) return "Número de intentos";
+      if (/CITEMP.*/.test(normalized)) return "Cita";
+      if (/CITCED.*/.test(normalized)) return "Documento cita";
+      if (/CITNOM.*/.test(normalized)) return "Nombre cita";
+      if (/CITAPE.*/.test(normalized)) return "Apellidos cita";
+
+      // otras columnas comunes
+      if (/CITNUM|FOLIO/.test(normalized)) return "Folio";
+      if (/CITFECHA|FECHA/.test(normalized)) return "Fecha";
+      if (/CITHORA|HORA/.test(normalized)) return "Hora";
+      if (/MPCEDU|DOCUMENTO|NUMDOC/.test(normalized)) return "Número de documento";
+      if (/MPNOM|NOMBRE/.test(normalized)) return "Nombre";
+      if (/MPAPE|APELLIDO|APELLIDOS/.test(normalized)) return "Apellidos";
+      if (/INGNIT|INGNIT|NIT/.test(normalized)) return "NIT / Contrato";
+      if (/INGCSC|INGCSC|CSC|INGCSC/.test(normalized)) return "Consecutivo ingreso";
+      if (/INGFECADM|FECADM|ADMISION/.test(normalized)) return "Fecha admisión";
+      if (/INGFECEGR|FECEGR|EGRESO/.test(normalized)) return "Fecha egreso";
+      // fallback: prettify
+      return prettify(rawKey);
+    }
+
+    // Si se pasa columnsSpec mostramos solo las columnas indicadas y con esas etiquetas
+    let cols: string[] = [];
+    let headers: string[] = [];
+
+    if (columnsSpec && columnsSpec.length > 0) {
+      cols = columnsSpec.map((c) => c.key);
+      headers = columnsSpec.map((c) => c.label);
+    } else {
+      cols = Object.keys(rows[0] || {});
+      headers = cols.map((c) => labelForKey(c));
     }
 
     return (
@@ -391,15 +416,94 @@ export default function DesconfirmarCitaPage() {
 
           {preview && (
             <div>
-              {Array.isArray(preview.citas) && preview.citas.length > 0
-                ? preview.citas.map((rs: any[], idx: number) => renderTable(`CITMED (set ${idx + 1})`, rs))
-                : renderTable("CITMED", preview.citas?.recordset || preview.citas?.recordsets?.[0] || [])}
+              {/* Mostrar solo columnas relevantes por tabla para no saturar la UI */}
+              {Array.isArray(preview.citas) && preview.citas.length > 0 ? (
+                preview.citas.map((rs: any[], idx: number) =>
+                  renderTable(
+                    `CITMED (set ${idx + 1})`,
+                    rs,
+                    [
+                      { key: "CITNUM", label: "Folio" },
+                      { key: "CITFECHA", label: "Fecha" },
+                      { key: "CITHORA", label: "Hora" },
+                      { key: "CITPRO", label: "Procedimiento" },
+                      { key: "CITESTP", label: "Estado" },
+                      { key: "CITCANCEP", label: "Cancelado" },
+                      { key: "CITOBS", label: "Observación" }
+                    ]
+                  )
+                )
+              ) : (
+                renderTable("CITMED", preview.citas?.recordset || preview.citas?.recordsets?.[0] || [], [
+                  { key: "CITNUM", label: "Folio" },
+                  { key: "CITFECHA", label: "Fecha" },
+                  { key: "CITHORA", label: "Hora" },
+                  { key: "CITPRO", label: "Procedimiento" },
+                  { key: "CITESTP", label: "Estado" },
+                  { key: "CITCANCEP", label: "Cancelado" },
+                  { key: "CITOBS", label: "Observación" }
+                ])
+              )}
 
-              {renderTable("CTRLCITAS", preview.ctrl || preview.ctrl?.recordset || [])}
+              {renderTable(
+                "CTRLCITAS",
+                preview.ctrl || preview.ctrl?.recordset || [],
+                [
+                  { key: "CITNUM", label: "Folio" },
+                  { key: "CITSTSCIT", label: "Estado control" },
+                  { key: "CTRLFECHA", label: "Fecha control" },
+                  { key: "CTRLHORA", label: "Hora control" },
+                  { key: "CTRLUSR", label: "Usuario" },
+                  { key: "CTRLDESC", label: "Descripción / motivo" }
+                ]
+              )}
 
               {Array.isArray(preview.hc) && preview.hc.length > 0
-                ? preview.hc.map((rs: any[], i: number) => renderTable(`HCCOM (set ${i + 1})`, rs))
-                : renderTable("HCCOM", preview.hc?.recordsets?.flat?.() || preview.hc?.recordset || [])}
+                ? preview.hc.map((rs: any[], i: number) =>
+                    renderTable(`HCCOM (set ${i + 1})`, rs, [
+                      { key: "HISCKEY", label: "Documento" },
+                      { key: "HISTIPDOC", label: "Tipo documento" },
+                      { key: "HISCSEC", label: "Folio" },
+                      { key: "HCPRCCOD", label: "Código procedimiento" },
+                      { key: "HCPRCEST", label: "Estado procedimiento" },
+                      { key: "HCPRSTGR", label: "Estado grupo" }
+                    ])
+                  )
+                : renderTable(
+                    "HCCOM",
+                    preview.hc?.recordsets?.flat?.() || preview.hc?.recordset || [],
+                    [
+                      { key: "HISCKEY", label: "Documento" },
+                      { key: "HISTIPDOC", label: "Tipo documento" },
+                      { key: "HISCSEC", label: "Folio" },
+                      { key: "HCPRCCOD", label: "Código procedimiento" },
+                      { key: "HCPRCEST", label: "Estado procedimiento" },
+                      { key: "HCPRSTGR", label: "Estado grupo" }
+                    ]
+                  )}
+
+              {renderTable(
+                "MAEPAC",
+                preview.maepac || preview.maepac?.recordset || [],
+                [
+                  { key: "MENNIT", label: "Contrato" },
+                  { key: "MPCedu", label: "Documento" },
+                  { key: "MPNom", label: "Nombre" },
+                  { key: "MPAPE", label: "Apellidos" }
+                ]
+              )}
+
+              {renderTable(
+                "INGRESOS",
+                preview.ingresos || preview.ingresos?.recordset || [],
+                [
+                  { key: "MPCedu", label: "Documento" },
+                  { key: "IngCsc", label: "Folio ingreso" },
+                  { key: "IngFecAdm", label: "Fecha admisión" },
+                  { key: "IngFecEgr", label: "Fecha egreso" },
+                  { key: "IngNit", label: "NIT / Contrato" }
+                ]
+              )}
 
               <div style={{ marginTop: 12 }}>
                 <details>
