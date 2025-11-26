@@ -789,3 +789,37 @@ export async function applyDesconfirmarCita(pool: sql.ConnectionPool, params: {
     }
 }
 
+export async function getIngresosByDocumento(pool: sql.ConnectionPool, mpcEdu: string) {
+  const req = pool.request();
+  req.input("MPCEDU", sql.VarChar, String(mpcEdu).trim());
+  const q = `SELECT INGCTVAC, * FROM INGRESOS WHERE MPCEDU = @MPCEDU;`;
+  const res = await req.query(q);
+  return res.recordset ?? [];
+}
+
+export async function updateIngresosDesactivarConsecutivo(pool: sql.ConnectionPool, mpcEdu: string, ingCsc: string | number) {
+  const req = pool.request();
+  req.input("MPCEDU", sql.VarChar, String(mpcEdu).trim());
+  req.input("INGCSC", sql.VarChar, String(ingCsc));
+  const q = `UPDATE INGRESOS SET INGCTVAC = '0' WHERE MPCEDU = @MPCEDU AND INGCSC = @INGCSC; SELECT @@ROWCOUNT AS rowsAffected;`;
+  const res = await req.query(q);
+  return (res.recordset && res.recordset[0]?.rowsAffected) ?? (res.recordset ? res.recordset[0] : res);
+}
+
+export async function getTmpfacByDocumento(pool: sql.ConnectionPool, tfcedu: string) {
+  const req = pool.request();
+  req.input("TFCEDU", sql.VarChar, String(tfcedu).trim());
+  const q = `SELECT TmCtvAct, * FROM TMPFAC WHERE TFCEDU = @TFCEDU;`;
+  const res = await req.query(q);
+  return res.recordset ?? [];
+}
+
+export async function updateTmpfacDesactivarTmCtv(pool: sql.ConnectionPool, tfcedu: string, tmctving: string | number) {
+  const req = pool.request();
+  req.input("TFCEDU", sql.VarChar, String(tfcedu).trim());
+  req.input("TMCTVING", sql.VarChar, String(tmctving));
+  const q = `UPDATE TMPFAC SET TmCtvAct = '0' WHERE TFCEDU = @TFCEDU AND TMCTVING = @TMCTVING; SELECT @@ROWCOUNT AS rowsAffected;`;
+  const res = await req.query(q);
+  return (res.recordset && res.recordset[0]?.rowsAffected) ?? (res.recordset ? res.recordset[0] : res);
+}
+
