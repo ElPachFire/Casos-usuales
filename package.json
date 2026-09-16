@@ -6,7 +6,16 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "docker:build": "docker build -t casos-usuales .",
+    "docker:run": "docker run -p 3000:3000 --env-file .env casos-usuales",
+    "dockerhub:build": "docker build -t sistemasdba/casos-usuales:1.0.0 .",
+    "dockerhub:push": "docker push sistemasdba/casos-usuales:1.0.0",
+    "docker:restart": "npm run docker:build && npm docker:run",
+    "docker:stop": "docker stop casos-usuales",
+    "docker:rm": "docker rm casos-usuales",
+    "docker:logs": "docker logs casos-usuales",
+    "docker:prune": "docker system prune -f"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
